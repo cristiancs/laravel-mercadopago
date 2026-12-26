@@ -236,7 +236,8 @@ class MP
 
         $request = array(
             "uri" => $uri_prefix . "/collections/search",
-            "params" => array_merge($filters)
+            // Replace any caller reference before request() assigns the SDK token.
+            "params" => array_merge($filters, array("access_token" => null))
         );
 
         return $this->request('get', $request);

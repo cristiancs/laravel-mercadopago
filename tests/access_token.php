@@ -123,6 +123,11 @@ reply(array());
 $client->search_payment(array('status' => 'pending'), 2, 3);
 check(end($requests) === MPRestClient::API_BASE_URL . '/sandbox/collections/search?status=pending&offset=2&limit=3&access_token=third',
     'Preserve sandbox mode and filters when authenticating searches');
+$callerToken = 'caller-supplied';
+reply(array());
+$client->search_payment(array('access_token' => &$callerToken));
+check($callerToken === 'caller-supplied', 'Keep referenced search filters separate from SDK credentials');
+check(strpos(end($requests), 'access_token=third') !== false, 'Use the SDK token for the search');
 $client->sandbox_mode(false);
 
 foreach (array(401, 403, 500) as $code) {
