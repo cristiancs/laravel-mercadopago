@@ -118,6 +118,22 @@ foreach (array('get', 'post', 'put', 'delete') as $method) {
         'Preserve generic request parameters and add the token');
 }
 
+foreach (array('get', 'post', 'put', 'delete') as $method) {
+    $callerToken = 'caller-supplied';
+    $callerParams = array(7 => 'item', 'access_token' => &$callerToken);
+    $callerUri = '/resource';
+    reply(array('id' => 1));
+    $client->$method(array('uri' => &$callerUri, 'params' => &$callerParams));
+    check($callerToken === 'caller-supplied', 'Keep the referenced token private on ' . $method);
+    check($callerUri === '/resource', 'Keep the signed URL out of the caller URI on ' . $method);
+    check(end($requests) === MPRestClient::API_BASE_URL . '/resource?7=item&access_token=third',
+        'Preserve numeric keys and send the SDK token on ' . $method);
+    $callerParams = array('q' => 'test');
+    reply(array('id' => 1));
+    $client->$method(array('uri' => '/resource', 'params' => &$callerParams));
+    check($callerParams === array('q' => 'test'), 'Do not add credentials to referenced params on ' . $method);
+}
+
 $client->sandbox_mode(true);
 reply(array());
 $client->search_payment(array('status' => 'pending'), 2, 3);

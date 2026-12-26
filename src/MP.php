@@ -117,13 +117,13 @@ class MP
 
     private function request($method, $request)
     {
-        if (!isset($request["params"]) || !is_array($request["params"])) {
-            $request["params"] = array();
-        }
+        $params = isset($request["params"]) && is_array($request["params"]) ? $request["params"] : array();
         $authenticate = ($request["authenticate"] ?? true) !== false;
+        // PHP array copies can retain references to both params and its token.
         if ($authenticate) {
-            $request["params"]["access_token"] = $this->get_access_token();
+            $params = array_replace($params, array("access_token" => $this->get_access_token()));
         }
+        $request = array_replace($request, array("params" => $params));
 
         try {
             return MPRestClient::$method($request);
@@ -468,12 +468,13 @@ class MPRestClient
         curl_setopt($connect, CURLOPT_CUSTOMREQUEST, $request["method"]);
         curl_setopt($connect, CURLOPT_HTTPHEADER, $headers);
 
-        // Set parameters and url
+        // Build the authenticated URL locally in case the caller passed uri by reference.
+        $uri = $request["uri"];
         if (isset($request["params"]) && is_array($request["params"]) && count($request["params"]) > 0) {
-            $request["uri"] .= (strpos($request["uri"], "?") === false) ? "?" : "&";
-            $request["uri"] .= self::build_query($request["params"]);
+            $uri .= (strpos($uri, "?") === false) ? "?" : "&";
+            $uri .= self::build_query($request["params"]);
         }
-        curl_setopt($connect, CURLOPT_URL, self::API_BASE_URL . $request["uri"]);
+        curl_setopt($connect, CURLOPT_URL, self::API_BASE_URL . $uri);
 
         // Set data
         if (isset($request["data"])) {
