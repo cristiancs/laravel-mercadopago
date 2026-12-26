@@ -32,6 +32,8 @@ class MP
             throw new MercadoPagoException("Invalid arguments. Use CLIENT_ID and CLIENT SECRET, or ACCESS_TOKEN");
         }
 
+        $this->access_data = null;
+
         if ($i == 1) {
             $this->ll_access_token = func_get_arg(0);
         }
@@ -40,6 +42,16 @@ class MP
             $this->client_id = func_get_arg(0);
             $this->client_secret = func_get_arg(1);
         }
+    }
+
+    public function __clone()
+    {
+        $this->access_data = null;
+    }
+
+    public function __wakeup()
+    {
+        $this->access_data = null;
     }
 
     public function sandbox_mode($enable = NULL)
@@ -60,6 +72,15 @@ class MP
             return $this->ll_access_token;
         }
 
+        $now = time();
+        if (isset($this->access_data)) {
+            $age = $now - $this->access_data['requested_at'];
+            if ($age >= 0 && $age < $this->access_data['reuse_for']) {
+                return $this->access_data['access_token'];
+            }
+            $this->access_data = null;
+        }
+
         $app_client_values = array(
             'client_id' => $this->client_id,
             'client_secret' => $this->client_secret,
@@ -78,9 +99,40 @@ class MP
             throw new MercadoPagoException($access_data['response']['message'], $access_data['status']);
         }
 
-        $this->access_data = $access_data['response'];
+        $token = $access_data['response']['access_token'];
+        $expires_in = $access_data['response']['expires_in'] ?? null;
 
-        return $this->access_data['access_token'];
+        // Count from request start, leave 30 seconds for expiry and limit revocation exposure.
+        if (is_string($token) && $token !== '' && !preg_match('/\s/', $token)
+            && is_int($expires_in) && $expires_in > 30) {
+            $this->access_data = array(
+                'access_token' => $token,
+                'requested_at' => $now,
+                'reuse_for' => min(60, $expires_in - 30)
+            );
+        }
+
+        return $token;
+    }
+
+    private function request($method, $request)
+    {
+        if (!isset($request["params"]) || !is_array($request["params"])) {
+            $request["params"] = array();
+        }
+        $authenticate = ($request["authenticate"] ?? true) !== false;
+        if ($authenticate) {
+            $request["params"]["access_token"] = $this->get_access_token();
+        }
+
+        try {
+            return MPRestClient::$method($request);
+        } catch (MercadoPagoException $e) {
+            if ($authenticate && ($e->getCode() === 401 || $e->getCode() === 403)) {
+                $this->access_data = null;
+            }
+            throw $e;
+        }
     }
 
     /**
@@ -93,14 +145,10 @@ class MP
         $uri_prefix = $this->sandbox ? "/sandbox" : "";
 
         $request = array(
-            "uri" => $uri_prefix . "/v1/payments/{$id}",
-            "params" => array(
-                "access_token" => $this->get_access_token()
-            )
+            "uri" => $uri_prefix . "/v1/payments/{$id}"
         );
 
-        $payment_info = MPRestClient::get($request);
-        return $payment_info;
+        return $this->request('get', $request);
     }
     public function get_payment_info($id)
     {
@@ -115,14 +163,10 @@ class MP
     public function get_authorized_payment($id)
     {
         $request = array(
-            "uri" => "/authorized_payments/{$id}",
-            "params" => array(
-                "access_token" => $this->get_access_token()
-            )
+            "uri" => "/authorized_payments/{$id}"
         );
 
-        $authorized_payment_info = MPRestClient::get($request);
-        return $authorized_payment_info;
+        return $this->request('get', $request);
     }
 
     /**
@@ -134,16 +178,12 @@ class MP
     {
         $request = array(
             "uri" => "/collections/{$id}",
-            "params" => array(
-                "access_token" => $this->get_access_token()
-            ),
             "data" => array(
                 "status" => "refunded"
             )
         );
 
-        $response = MPRestClient::put($request);
-        return $response;
+        return $this->request('put', $request);
     }
 
     /**
@@ -155,16 +195,12 @@ class MP
     {
         $request = array(
             "uri" => "/collections/{$id}",
-            "params" => array(
-                "access_token" => $this->get_access_token()
-            ),
             "data" => array(
                 "status" => "cancelled"
             )
         );
 
-        $response = MPRestClient::put($request);
-        return $response;
+        return $this->request('put', $request);
     }
 
     /**
@@ -176,16 +212,12 @@ class MP
     {
         $request = array(
             "uri" => "/preapproval/{$id}",
-            "params" => array(
-                "access_token" => $this->get_access_token()
-            ),
             "data" => array(
                 "status" => "cancelled"
             )
         );
 
-        $response = MPRestClient::put($request);
-        return $response;
+        return $this->request('put', $request);
     }
 
     /**
@@ -204,13 +236,10 @@ class MP
 
         $request = array(
             "uri" => $uri_prefix . "/collections/search",
-            "params" => array_merge($filters, array(
-                "access_token" => $this->get_access_token()
-            ))
+            "params" => array_merge($filters)
         );
 
-        $collection_result = MPRestClient::get($request);
-        return $collection_result;
+        return $this->request('get', $request);
     }
 
     /**
@@ -222,14 +251,10 @@ class MP
     {
         $request = array(
             "uri" => "/checkout/preferences",
-            "params" => array(
-                "access_token" => $this->get_access_token()
-            ),
             "data" => $preference
         );
 
-        $preference_result = MPRestClient::post($request);
-        return $preference_result;
+        return $this->request('post', $request);
     }
 
     /**
@@ -242,14 +267,10 @@ class MP
     {
         $request = array(
             "uri" => "/checkout/preferences/{$id}",
-            "params" => array(
-                "access_token" => $this->get_access_token()
-            ),
             "data" => $preference
         );
 
-        $preference_result = MPRestClient::put($request);
-        return $preference_result;
+        return $this->request('put', $request);
     }
 
     /**
@@ -260,14 +281,10 @@ class MP
     public function get_preference($id)
     {
         $request = array(
-            "uri" => "/checkout/preferences/{$id}",
-            "params" => array(
-                "access_token" => $this->get_access_token()
-            )
+            "uri" => "/checkout/preferences/{$id}"
         );
 
-        $preference_result = MPRestClient::get($request);
-        return $preference_result;
+        return $this->request('get', $request);
     }
 
     /**
@@ -279,14 +296,10 @@ class MP
     {
         $request = array(
             "uri" => "/preapproval",
-            "params" => array(
-                "access_token" => $this->get_access_token()
-            ),
             "data" => $preapproval_payment
         );
 
-        $preapproval_payment_result = MPRestClient::post($request);
-        return $preapproval_payment_result;
+        return $this->request('post', $request);
     }
 
     /**
@@ -297,14 +310,10 @@ class MP
     public function get_preapproval_payment($id)
     {
         $request = array(
-            "uri" => "/preapproval/{$id}",
-            "params" => array(
-                "access_token" => $this->get_access_token()
-            )
+            "uri" => "/preapproval/{$id}"
         );
 
-        $preapproval_payment_result = MPRestClient::get($request);
-        return $preapproval_payment_result;
+        return $this->request('get', $request);
     }
 
     /**
@@ -317,14 +326,10 @@ class MP
     {
         $request = array(
             "uri" => "/preapproval/{$id}",
-            "params" => array(
-                "access_token" => $this->get_access_token()
-            ),
             "data" => $preapproval_payment
         );
 
-        $preapproval_payment_result = MPRestClient::put($request);
-        return $preapproval_payment_result;
+        return $this->request('put', $request);
     }
 
     /* Generic resource call methods */
@@ -345,14 +350,7 @@ class MP
             );
         }
 
-        $request["params"] = isset($request["params"]) && is_array($request["params"]) ? $request["params"] : array();
-
-        if (!isset($request["authenticate"]) || $request["authenticate"] !== false) {
-            $request["params"]["access_token"] = $this->get_access_token();
-        }
-
-        $result = MPRestClient::get($request);
-        return $result;
+        return $this->request('get', $request);
     }
 
     /**
@@ -371,14 +369,7 @@ class MP
             );
         }
 
-        $request["params"] = isset($request["params"]) && is_array($request["params"]) ? $request["params"] : array();
-
-        if (!isset($request["authenticate"]) || $request["authenticate"] !== false) {
-            $request["params"]["access_token"] = $this->get_access_token();
-        }
-
-        $result = MPRestClient::post($request);
-        return $result;
+        return $this->request('post', $request);
     }
 
     /**
@@ -397,14 +388,7 @@ class MP
             );
         }
 
-        $request["params"] = isset($request["params"]) && is_array($request["params"]) ? $request["params"] : array();
-
-        if (!isset($request["authenticate"]) || $request["authenticate"] !== false) {
-            $request["params"]["access_token"] = $this->get_access_token();
-        }
-
-        $result = MPRestClient::put($request);
-        return $result;
+        return $this->request('put', $request);
     }
 
     /**
@@ -422,14 +406,7 @@ class MP
             );
         }
 
-        $request["params"] = isset($request["params"]) && is_array($request["params"]) ? $request["params"] : array();
-
-        if (!isset($request["authenticate"]) || $request["authenticate"] !== false) {
-            $request["params"]["access_token"] = $this->get_access_token();
-        }
-
-        $result = MPRestClient::delete($request);
-        return $result;
+        return $this->request('delete', $request);
     }
 
     /* **************************************************************************************** */
